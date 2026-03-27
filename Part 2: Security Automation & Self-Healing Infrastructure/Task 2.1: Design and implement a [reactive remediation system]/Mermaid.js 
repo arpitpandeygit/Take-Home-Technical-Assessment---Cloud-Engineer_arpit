@@ -1,0 +1,64 @@
+graph TD
+    subgraph Detection["🔍 Detection Layer"]
+        CloudTrail["CloudTrail Logs"]
+        EventRule["EventBridge Rule"]
+        Developer["Developer Changes SG"]
+        Developer -->|AuthorizeSecurityGroupIngress/Egress| CloudTrail
+        CloudTrail -->|Event: 0.0.0.0/0 detected| EventRule
+    end
+    
+    subgraph Remediation["⚙️ Remediation Layer"]
+        Lambda["Lambda Handler"]
+        CheckRules["find_non_compliant_rules"]
+        RevokeRules["revert_security_group_rules"]
+        AssumeRole["STS AssumeRole Cross-Account"]
+        
+        EventRule -->|Trigger Event JSON| Lambda
+        Lambda -->|Parse event| CheckRules
+        CheckRules -->|Identify 0.0.0.0/0 rules| RevokeRules
+        RevokeRules -->|Get temporary credentials| AssumeRole
+        AssumeRole -->|RevokeSecurityGroupIngress/Egress| RevokeRules
+    end
+    
+    subgraph Audit["📋 Audit Layer"]
+        CloudWatchLogs["CloudWatch Log Group<br/>365-day retention"]
+        S3Bucket["S3 Audit Bucket<br/>Partitioned: year/month/day/account"]
+        BuildAudit["build_audit_event"]
+        LogCW["log_to_cloudwatch"]
+        WriteS3["write_to_s3"]
+        
+        RevokeRules -->|Audit event dict| BuildAudit
+        BuildAudit -->|Structured event| LogCW
+        BuildAudit -->|Structured event| WriteS3
+        LogCW -->|JSON stream| CloudWatchLogs
+        WriteS3 -->|Partitioned JSON| S3Bucket
+    end
+    
+    subgraph Notification["🔔 Notification Layer"]
+        SNSTopic["SNS Topic"]
+        EmailSub["Email Subscription"]
+        SlackIntegration["Slack Lambda Integration"]
+        SendAlert["send_sns_alert"]
+        
+        BuildAudit -->|Formatted alert| SendAlert
+        SendAlert -->|Publish message| SNSTopic
+        SNSTopic -->|Trigger| EmailSub
+        SNSTopic -->|Trigger| SlackIntegration
+        EmailSub -->|Security Team Email|EmailRecipient["📧 Security Team"]
+        SlackIntegration -->|Slack Message| SlackChannel["💬 #security-alerts"]
+    end
+    
+    subgraph Monitoring["📊 Monitoring & Alarms"]
+        MetricAlarm["CloudWatch Metric Alarm<br/>Lambda Error Rate"]
+        ErrorAlert["Alert on Failure"]
+        
+        Lambda -->|Emit metric| MetricAlarm
+        MetricAlarm -->|Threshold breach| ErrorAlert
+        ErrorAlert -->|Escalate| SNSTopic
+    end
+    
+    style Detection fill:#e1f5ff
+    style Remediation fill:#f3e5f5
+    style Audit fill:#e8f5e9
+    style Notification fill:#fff3e0
+    style Monitoring fill:#ffe0b2
